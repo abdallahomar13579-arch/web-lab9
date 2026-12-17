@@ -1,122 +1,179 @@
-import { useState } from 'react'
-import heroImg from './assets/hero.png'
-import reactLogo from './assets/react.svg'
-import viteLogo from './assets/vite.svg'
-import './App.css'
+import { useCallback, useEffect, useState } from "react";
+import {
+  fetchBooks,
+  fetchStats,
+  createBook,
+  replaceBook,
+  patchBook,
+  deleteBook,
+} from "./api/books.js";
+import StatsPanel from "./components/StatsPanel.jsx";
+import ControlsBar from "./components/ControlsBar.jsx";
+import BookForm from "./components/BookForm.jsx";
+import BookList from "./components/BookList.jsx";
 
-function App() {
-  const [count, setCount] = useState(0)
+export default function App() {
+  const [books, setBooks] = useState([]);
+  const [stats, setStats] = useState(null);
+  const [filters, setFilters] = useState({
+    q: "",
+    genre: "",
+    read: "",
+    sort: "id",
+    order: "asc",
+  });
+
+  const [loading, setLoading] = useState(true);
+  const [listError, setListError] = useState("");
+  const [actionError, setActionError] = useState("");
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [busyId, setBusyId] = useState(null);
+  const [editingBook, setEditingBook] = useState(null);
+
+  const loadStats = useCallback(async (signal) => {
+    try {
+      const nextStats = await fetchStats(signal);
+      setStats(nextStats);
+    } catch (err) {
+      if (err.name === "AbortError") return;
+      console.error("Failed to load stats:", err.message);
+    }
+  }, []);
+
+  const loadBooks = useCallback(async (currentFilters, signal) => {
+    setLoading(true);
+    setListError("");
+    try {
+      const data = await fetchBooks(currentFilters, signal);
+      setBooks(data);
+    } catch (err) {
+      if (err.name === "AbortError") return;
+      setListError(err.message);
+    } finally {
+      if (!signal?.aborted) {
+        setLoading(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    loadBooks(filters, controller.signal);
+    return () => controller.abort();
+  }, [filters, loadBooks]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    loadStats(controller.signal);
+    return () => controller.abort();
+  }, [loadStats]);
+
+  async function refreshAfterMutation() {
+    const controller = new AbortController();
+    await Promise.all([
+      loadBooks(filters, controller.signal),
+      loadStats(controller.signal),
+    ]);
+  }
+
+  async function handleFormSubmit(bookPayload, editingId) {
+    setActionError("");
+    setIsSubmitting(true);
+    try {
+      if (editingId !== null) {
+        await replaceBook(editingId, bookPayload);
+        setEditingBook(null);
+      } else {
+        await createBook(bookPayload);
+      }
+      await refreshAfterMutation();
+    } catch (err) {
+      setActionError(err.message);
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
+
+  async function handleToggleRead(book) {
+    setActionError("");
+    setBusyId(book.id);
+    const nextRead = !book.read;
+    const patchPayload = nextRead
+      ? { read: true }
+      : { read: false, rating: null };
+    try {
+      await patchBook(book.id, patchPayload);
+      await refreshAfterMutation();
+    } catch (err) {
+      setActionError(err.message);
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleRateBook(id, rating) {
+    setActionError("");
+    setBusyId(id);
+    try {
+      await patchBook(id, { rating });
+      await refreshAfterMutation();
+    } catch (err) {
+      setActionError(err.message);
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleDeleteBook(id) {
+    setActionError("");
+    setBusyId(id);
+    try {
+      await deleteBook(id);
+      if (editingBook && editingBook.id === id) {
+        setEditingBook(null);
+      }
+      await refreshAfterMutation();
+    } catch (err) {
+      setActionError(err.message);
+    } finally {
+      setBusyId(null);
+    }
+  }
 
   return (
-    <>
-      <section id="center">
-        <div className="hero">
-          <img src={heroImg} className="base" width="170" height="179" alt="" />
-          <img src={reactLogo} className="framework" alt="React logo" />
-          <img src={viteLogo} className="vite" alt="Vite logo" />
-        </div>
-        <div>
-          <h1>Get started</h1>
-          <p>
-            Edit <code>src/App.jsx</code> and save to test <code>HMR</code>
-          </p>
-        </div>
-        <button
-          type="button"
-          className="counter"
-          onClick={() => setCount((count) => count + 1)}
-        >
-          Count is {count}
-        </button>
-      </section>
+    <main>
+      <h1>Reading List</h1>
 
-      <div className="ticks"></div>
+      <StatsPanel stats={stats} />
 
-      <section id="next-steps">
-        <div id="docs">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#documentation-icon"></use>
-          </svg>
-          <h2>Documentation</h2>
-          <p>Your questions, answered</p>
-          <ul>
-            <li>
-              <a href="https://vite.dev/" target="_blank">
-                <img className="logo" src={viteLogo} alt="" />
-                Explore Vite
-              </a>
-            </li>
-            <li>
-              <a href="https://react.dev/" target="_blank">
-                <img className="button-icon" src={reactLogo} alt="" />
-                Learn more
-              </a>
-            </li>
-          </ul>
-        </div>
-        <div id="social">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#social-icon"></use>
-          </svg>
-          <h2>Connect with us</h2>
-          <p>Join the Vite community</p>
-          <ul>
-            <li>
-              <a href="https://github.com/vitejs/vite" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#github-icon"></use>
-                </svg>
-                GitHub
-              </a>
-            </li>
-            <li>
-              <a href="https://chat.vite.dev/" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#discord-icon"></use>
-                </svg>
-                Discord
-              </a>
-            </li>
-            <li>
-              <a href="https://x.com/vite_js" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#x-icon"></use>
-                </svg>
-                X.com
-              </a>
-            </li>
-            <li>
-              <a href="https://bsky.app/profile/vite.dev" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#bluesky-icon"></use>
-                </svg>
-                Bluesky
-              </a>
-            </li>
-          </ul>
-        </div>
-      </section>
+      {actionError && (
+        <p role="alert">
+          <strong>Action failed:</strong> {actionError}
+        </p>
+      )}
 
-      <div className="ticks"></div>
-      <section id="spacer"></section>
-    </>
-  )
+      <ControlsBar filters={filters} onChangeFilters={setFilters} />
+
+      <BookForm
+        editingBook={editingBook}
+        onCancelEdit={() => setEditingBook(null)}
+        onSubmitBook={handleFormSubmit}
+        isSubmitting={isSubmitting}
+      />
+
+      <BookList
+        books={books}
+        loading={loading}
+        error={listError}
+        busyId={busyId}
+        onStartEdit={(book) => {
+          setActionError("");
+          setEditingBook(book);
+        }}
+        onToggleRead={handleToggleRead}
+        onRateBook={handleRateBook}
+        onDeleteBook={handleDeleteBook}
+      />
+    </main>
+  );
 }
-
-export default App
